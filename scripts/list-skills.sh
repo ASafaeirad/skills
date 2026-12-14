@@ -3,7 +3,7 @@
 set -euo pipefail
 
 script_directory="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-repository_root="$(dirname -- "$script_directory")"
+skills_directory="$(dirname -- "$script_directory")/skills"
 
 usage() {
   printf '%s\n' "usage: list-skills.sh [--format table|plain]"
@@ -49,7 +49,7 @@ if [[ $format != "table" && $format != "plain" ]]; then
 fi
 
 shopt -s nullglob
-skill_files=("$repository_root"/*/SKILL.md)
+skill_files=("$skills_directory"/*/SKILL.md)
 
 if (( ${#skill_files[@]} == 0 )); then
   printf '%s\n' "No skills found."

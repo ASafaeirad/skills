@@ -3,7 +3,7 @@
 set -euo pipefail
 
 script_directory="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-repository_root="$(dirname -- "$script_directory")"
+skills_directory="$(dirname -- "$script_directory")/skills"
 agents_skills_directory="${AGENTS_SKILLS_DIR:-$HOME/.agents/skills}"
 codex_root="${CODEX_HOME:-$HOME/.codex}"
 codex_skills_directory="${CODEX_SKILLS_DIR:-$codex_root/skills}"
@@ -18,7 +18,7 @@ if (( $# > 0 )); then
   skill_names=("$@")
 else
   shopt -s nullglob
-  for skill_file in "$repository_root"/*/SKILL.md; do
+  for skill_file in "$skills_directory"/*/SKILL.md; do
     skill_names+=("$(basename -- "$(dirname -- "$skill_file")")")
   done
 fi
@@ -65,7 +65,7 @@ for skill_name in "${skill_names[@]}"; do
     continue
   fi
 
-  source_directory="$repository_root/$skill_name"
+  source_directory="$skills_directory/$skill_name"
   if [[ ! -f $source_directory/SKILL.md ]]; then
     printf 'error: skill not found: %s\n' "$skill_name" >&2
     has_error=1
@@ -93,7 +93,7 @@ for target_directory in "${target_directories[@]}"; do
 done
 
 for skill_name in "${skill_names[@]}"; do
-  source_directory="$repository_root/$skill_name"
+  source_directory="$skills_directory/$skill_name"
 
   for target_index in "${!target_directories[@]}"; do
     target_name="${target_names[$target_index]}"

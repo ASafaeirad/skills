@@ -1,8 +1,8 @@
 # Working in this repository
 
-Each top-level skill directory must contain `SKILL.md`. Keep the entrypoint
-short. Put instructions that apply only to one mode in `references/`, and link
-them from `SKILL.md` where an agent needs to read them.
+Skills live in `skills/`. Each skill directory there must contain `SKILL.md`.
+Keep the entrypoint short. Put instructions that apply only to one mode in
+`references/`, and link them from `SKILL.md` where an agent needs to read them.
 
 Use lowercase letters, digits, and hyphens for skill names. The directory name
 and the `name` field in `SKILL.md` must match.

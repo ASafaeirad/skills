@@ -2,7 +2,7 @@
 
 /** Validate the required metadata for every skill in the repository. */
 
-const root = new URL("../", import.meta.url);
+const root = new URL("../skills/", import.meta.url);
 const namePattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const fieldPattern = /^([A-Za-z0-9_-]+):\s*(.*?)\s*$/;
 
@@ -78,7 +78,7 @@ async function validate(skillFile: SkillFile): Promise<string[]> {
 
   if (skillFile.segments.length !== 2) {
     errors.push(
-      "skill directories must live directly under the repository root",
+      "skill directories must live directly under skills/",
     );
   }
   if (!name) {
