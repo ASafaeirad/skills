@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added the `agentbox` skill and command for driving GUI apps in a nested
+  Hyprland session instead of the live desktop.
+- Added `scripts/install.sh` to link skills and their `bin/` commands in one
+  step.
 - Added the `open-pr` skill for opening reviewer-first pull requests.
 - Added stacked pull request guidance to the `open-pr` skill.
 - Added the initial Deno-based repository structure.

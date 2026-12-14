@@ -1,0 +1,4 @@
+interface:
+  display_name: "Drive a GUI app"
+  short_description: "Drive a GUI app in a nested session. Use when clicking, typing, or screenshotting a desktop app"
+  default_prompt: "Drive this app in an agentbox session"
