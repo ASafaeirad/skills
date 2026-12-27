@@ -22,8 +22,6 @@ if (( ${#skill_names[@]} == 0 )); then
   exit 0
 fi
 
-"$script_directory/link-skills.sh" "${skill_names[@]}"
-
 declare -a command_sources=()
 shopt -s nullglob
 for skill_name in "${skill_names[@]}"; do
@@ -34,10 +32,7 @@ for skill_name in "${skill_names[@]}"; do
   done
 done
 
-if (( ${#command_sources[@]} == 0 )); then
-  exit 0
-fi
-
+# Check commands before linking skills, so a conflict leaves nothing half installed.
 has_error=0
 for command_path in "${command_sources[@]}"; do
   destination="$bin_directory/$(basename -- "$command_path")"
@@ -52,6 +47,12 @@ done
 
 if (( has_error != 0 )); then
   exit 1
+fi
+
+"$script_directory/link-skills.sh" "${skill_names[@]}"
+
+if (( ${#command_sources[@]} == 0 )); then
+  exit 0
 fi
 
 mkdir -p -- "$bin_directory"

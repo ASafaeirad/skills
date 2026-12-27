@@ -6,7 +6,7 @@ argument-hint: "Anything to emphasise"
 
 # Open PR
 
-A pull request is a request. Someone has to read it, form a judgement.
+A pull request is a request. Someone has to read it and form a judgement.
 Everything below follows from writing for that person rather than for the log.
 
 ## Their git state is theirs
@@ -75,17 +75,16 @@ than rerunning until it blinks green. **Say what you touched**: when the cause
 turned out to be unrelated to your change, the extra commits belong in the PR
 body, called out as such, so the reviewer knows why the diff grew.
 
-If a fix genuinely needs a decision you cannot make a dependency to bump, a test
-whose intent is unclear, an infrastructure failure with no code fix stop and put
-it to the user rather than guessing.
+If a fix genuinely needs a decision you cannot make (a dependency to bump, a
+test whose intent is unclear, an infrastructure failure with no code fix), stop
+and put it to the user rather than guessing.
 
 You are done when every PR is open, the checks are green, and the user has all
 the links.
 
 ## Style
 
-If you need to commit some changes please check the previous commits for style
-and consistency.
+Match the style of the previous commits when you commit.
 
 Use markdown for formatting your PR description when it helps readability.
 
@@ -95,7 +94,7 @@ breaks only between paragraphs, sections, or distinct list items.
 
 ## Be explicit about the Author
 
-Please add this note to the PR so the user can track who created the PR.
+Add this note to the PR so the user can track who created the PR.
 
 ```
 > [!NOTE]

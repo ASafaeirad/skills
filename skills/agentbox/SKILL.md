@@ -17,7 +17,8 @@ CODEX_THREAD_ID, then default. For concurrent work without unique IDs, use
 3. Use `agentbox at X Y`, `agentbox type TEXT`, `agentbox key ctrl+s` or
    `agentbox scroll DY`. Focus follows the pointer. Drag is unavailable.
 4. Verify with a new shot, app output or `agentbox logs`. Stop your own box with
-   `agentbox stop` after the test unless the user is reviewing it.
+   `agentbox stop` after the test unless the user is reviewing it. Closing the
+   box ends its GUI apps. Stop servers and other windowless commands yourself.
 
 ## Human handoff
 

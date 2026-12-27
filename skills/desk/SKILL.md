@@ -12,10 +12,12 @@ stays visible. `desk notify "Build finished"` sends a normal notification.
 
 For a non-sensitive local choice, run
 `desk ask --timeout 600 "Which layout?" Compact Wide`. The user opens Agent
-Center with Super+A. Wait for stdout. Exit 1 means cancelled and 124 means
-timeout. Neither grants approval. Never answer your own request. Use the host
-approval flow for privileged actions and secrets. Keep ordinary chat questions
-in chat.
+Center with Super+A. The command blocks until then, so run it in the background
+or give your shell tool a longer timeout than `--timeout`. The choice arrives on
+stdout. Exit 1 means cancelled, 124 means timeout and 2 means the command
+failed. None of them grants approval. Never answer your own request. Use the
+host approval flow for privileged actions and secrets. Keep ordinary chat
+questions in chat.
 
 `desk review ./changes.diff` presents a local UTF-8 text file up to 32 KiB and
 returns Reviewed or Needs changes. Check for private content before showing it.

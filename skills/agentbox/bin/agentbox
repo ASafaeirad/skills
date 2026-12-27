@@ -6,6 +6,7 @@ import contextlib
 import json
 import os
 import re
+import select
 import shlex
 import shutil
 import signal
@@ -14,6 +15,7 @@ import sys
 import time
 from pathlib import Path
 
+BUTTONS = ("left", "right", "middle", "extra", "side", "forward", "back")
 ENTRY = Path(__file__).resolve()
 sys.path.insert(0, str(ENTRY.parents[2] / "agentctl/scripts"))
 import session as s
@@ -98,7 +100,6 @@ def start(folder, size):
             .rsplit(")", 1)[1]
             .split()[19],
         )
-        box["ownerProcess"] = s.agent_process()
         for _ in range(120):
             if proc.poll() is not None:
                 raise RuntimeError(f"compositor exited, see {log.name}")
@@ -175,13 +176,13 @@ def stop(folder, box):
     if s.alive(box):
         check(box)
         with pid_handle(box) as fd:
-            signal.pidfd_send_signal(fd, signal.SIGTERM)
-        for _ in range(60):
-            if not s.alive(box):
-                break
-            time.sleep(0.1)
-        else:
-            raise RuntimeError("box did not exit")
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                signal.pidfd_send_signal(fd, sig)
+                # A pidfd turns readable once its process exits.
+                if select.select([fd], [], [], 6)[0]:
+                    break
+            else:
+                raise RuntimeError("box did not exit")
     (folder / "box.json").unlink(missing_ok=True)
     (folder / "shot.png").unlink(missing_ok=True)
     shutil.rmtree(folder / "profile", ignore_errors=True)
@@ -206,6 +207,24 @@ def environment(folder, box):
         "AGENTBOX_NAME": folder.name,
         "CHROME_USER_DATA_DIR": str(folder / "profile"),
     }
+
+
+def pointer_args(cmd, args):
+    """Reject bad input before anything moves. Returns (numbers, button)."""
+    usage, low, high = {
+        "move": ("move X Y", 2, 2),
+        "at": ("at X Y [button]", 2, 3),
+        "click": ("click [button]", 0, 1),
+        "scroll": ("scroll DY [DX]", 1, 2),
+    }[cmd]
+    count = {"at": 2, "click": 0}.get(cmd, len(args))
+    button = (args[count:] or ["left"])[0]
+    if not low <= len(args) <= high or button not in BUTTONS:
+        raise ValueError(f"usage: {usage}, button is one of {', '.join(BUTTONS)}")
+    try:
+        return [int(value) for value in args[:count]], button
+    except ValueError:
+        raise ValueError(f"usage: {usage}, in whole pixels") from None
 
 
 def drive(folder, box, cmd, args):
@@ -271,23 +290,25 @@ def drive(folder, box, cmd, args):
     else:
 
         def execute(*argv):
-            subprocess.run(argv, env=env, check=True, timeout=15)
+            subprocess.run(
+                argv, env=env, check=True, timeout=15, stdout=subprocess.DEVNULL
+            )
 
         if cmd in ("move", "at"):
-            x, y = map(int, args[:2])
+            (x, y), button = pointer_args(cmd, args)
             execute("hyprctl", "dispatch", f"hl.dsp.cursor.move({{x={x}, y={y}}})")
             if cmd == "at":
                 time.sleep(0.1)
-                execute("wlrctl", "pointer", "click", *(args[2:] or ["left"]))
+                execute("wlrctl", "pointer", "click", button)
         elif cmd == "click":
-            execute("wlrctl", "pointer", "click", *(args or ["left"]))
+            _, button = pointer_args(cmd, args)
+            execute("wlrctl", "pointer", "click", button)
         elif cmd == "scroll":
-            if len(args) not in (1, 2):
-                raise ValueError("scroll requires dy [dx]")
-            dy, dx = map(int, args if len(args) == 2 else [args[0], "0"])
+            dy, dx = (*pointer_args(cmd, args)[0], 0)[:2]
             execute("wlrctl", "pointer", "scroll", str(dy), str(dx))
         elif cmd == "type" and args:
-            execute("wlrctl", "keyboard", "type", " ".join(args))
+            # wlrctl only types ASCII.
+            execute("wtype", "--", " ".join(args))
         elif cmd == "key" and args:
             for spec in args:
                 *mods, key = spec.split("+")
@@ -387,12 +408,15 @@ def run():
                 )
             stop(folder, box)
         elif cmd == "_expire":
-            if (
-                box
-                and args == [str(box["pid"]), box["started"]]
-                and not expire(folder, box)
-            ):
-                schedule(folder, box)
+            if box and args == [str(box["pid"]), box["started"]]:
+                try:
+                    done = expire(folder, box)
+                except BaseException:
+                    # Keep the timer chain alive, or a passing failure leaks the box.
+                    schedule(folder, box)
+                    raise
+                if not done:
+                    schedule(folder, box)
         elif cmd == "logs":
             subprocess.run(
                 [

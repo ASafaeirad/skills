@@ -118,6 +118,18 @@ async function validate(skillFile: SkillFile): Promise<string[]> {
     }
   }
 
+  // install.sh skips commands that are not executable, so catch them here.
+  try {
+    for await (const entry of Deno.readDir(new URL("bin/", skillDirectory))) {
+      const command = new URL(`bin/${entry.name}`, skillDirectory);
+      if (entry.isFile && !((await Deno.stat(command)).mode! & 0o111)) {
+        errors.push(`bin/${entry.name} is not executable`);
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof Deno.errors.NotFound)) throw error;
+  }
+
   return errors.map((error) => `${relative}: ${error}`);
 }
 

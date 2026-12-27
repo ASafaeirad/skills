@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -15,6 +16,23 @@ SKILLS = Path(__file__).resolve().parents[1] / "skills"
 loader = SourceFileLoader("agentbox", str(SKILLS / "agentbox/bin/agentbox"))
 agentbox = module_from_spec(spec_from_loader(loader.name, loader))
 loader.exec_module(agentbox)
+
+
+# Pin the cgroup, or results depend on which agent's scope the tests run in.
+RUNNER = """
+import runpy, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import session
+session.group = lambda: Path("/sys/fs/cgroup/test.scope")
+sys.argv = sys.argv[2:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
+def command(name, *args):
+    scripts, entry = SKILLS / "agentctl/scripts", SKILLS / name / "bin" / name
+    return [sys.executable, "-IBc", RUNNER, scripts, entry, *args]
 
 
 class Desktop(unittest.TestCase):
@@ -43,7 +61,7 @@ class Desktop(unittest.TestCase):
 
     def cli(self, name, *args, check=True, payload=None):
         return subprocess.run(
-            [SKILLS / name / "bin" / name, *args],
+            command(name, *args),
             env=self.env,
             check=check,
             input=payload,
@@ -54,7 +72,7 @@ class Desktop(unittest.TestCase):
 
     def question(self, name, *args):
         proc = subprocess.Popen(
-            [SKILLS / "desk/bin/desk", "-n", name, *args],
+            command("desk", "-n", name, *args),
             env=self.env,
             stdout=subprocess.PIPE,
             text=True,
@@ -243,6 +261,64 @@ class Desktop(unittest.TestCase):
             box["ended"] -= 1801
             self.assertTrue(agentbox.expire(self.root, box))
             stop.assert_called_once()
+
+    def test_terminal_session_outlives_quiet_period(self):
+        self.hook("UserPromptSubmit")
+        path = self.root / "agent-center/native/lifecycle.json"
+        row = json.loads(path.read_text())
+        fields = Path("/proc/self/stat").read_text().rsplit(")", 1)[1].split()
+        me = {"pid": os.getpid(), "started": fields[19]}
+        for process, visible in ((me, 1), (dict(me, started="0"), 0), (None, 0)):
+            row.update(updated=time.time() - 3600, ownerProcess=process)
+            path.write_text(json.dumps(row))
+            self.assertEqual(len(self.rows()), visible)
+
+    def test_pointer_arguments(self):
+        for cmd, args, expected in (
+            ("move", ["1", "2"], ([1, 2], "left")),
+            ("at", ["1", "2", "right"], ([1, 2], "right")),
+            ("click", [], ([], "left")),
+            ("scroll", ["-5"], ([-5], "left")),
+        ):
+            self.assertEqual(agentbox.pointer_args(cmd, args), expected)
+        for cmd, args in (
+            ("move", ["1", "2", "3"]),
+            ("at", ["1"]),
+            ("at", ["1", "2", "nope"]),
+            ("click", ["100", "200"]),
+            ("scroll", ["down"]),
+        ):
+            with self.assertRaisesRegex(ValueError, f"usage: {cmd}"):
+                agentbox.pointer_args(cmd, args)
+
+    def test_stop_kills_a_stuck_compositor(self):
+        proc = subprocess.Popen(
+            ["sh", "-c", "trap '' TERM; echo; while :; do sleep 0.1; done"],
+            stdout=subprocess.PIPE,
+        )
+        self.addCleanup(proc.communicate)
+        self.addCleanup(proc.kill)
+        proc.stdout.readline()
+        fields = Path(f"/proc/{proc.pid}/stat").read_text().rsplit(")", 1)[1].split()
+        with patch.object(agentbox, "check"):
+            agentbox.stop(self.root, {"pid": proc.pid, "started": fields[19]})
+        self.assertEqual(proc.wait(timeout=1), -9)
+
+    def test_failed_expiry_is_retried(self):
+        box = {"pid": 1, "started": "0"}
+        folder = self.root / "box"
+        folder.mkdir()
+        (folder / "box.json").write_text(json.dumps(box))
+        with (
+            patch.object(agentbox.s, "ROOT", self.root),
+            patch.object(agentbox, "expire", side_effect=RuntimeError),
+            patch.object(agentbox, "schedule") as schedule,
+            patch.object(sys, "argv", ["agentbox", "-n", "box", "_expire", "1", "0"]),
+            self.assertRaises(RuntimeError),
+        ):
+            self.root.chmod(0o700)
+            agentbox.run()
+        schedule.assert_called_once()
 
     def test_display_reuse_is_rejected(self):
         box = {"pid": 99, "signature": "original", "wayland": "wayland-7"}

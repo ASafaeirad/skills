@@ -131,6 +131,7 @@ def owner(provider=None):
         "cwd": str(Path.cwd()),
         "provider": provider,
         "scope": str(scope) if not nested and scope.name.startswith("t3code-") else "",
+        "ownerProcess": agent_process(),
         "updated": time.time(),
     }
 
@@ -162,10 +163,22 @@ def alive(box):
         return False
 
 
+def running(row):
+    """Terminal sessions have no scope of their own, so fall back to the process."""
+    scope = row.get("scope")
+    return bool(scope and Path(scope).is_dir()) or alive(row.get("ownerProcess") or {})
+
+
 def main(run):
+    # Errors exit 2, since 1 is an answer: desk ask cancelled, doctor not ok.
     try:
         run()
     except KeyboardInterrupt:
         sys.exit(130)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-        sys.exit(f"{Path(sys.argv[0]).stem}: {error}")
+        if isinstance(error, subprocess.CalledProcessError):
+            error = f"{error.cmd[0]} failed with exit status {error.returncode}"
+        elif isinstance(error, subprocess.TimeoutExpired):
+            error = f"{error.cmd[0]} timed out after {error.timeout:g}s"
+        print(f"{Path(sys.argv[0]).stem}: {error}", file=sys.stderr)
+        sys.exit(2)

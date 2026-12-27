@@ -14,7 +14,10 @@ A skill that ships a command puts it in `bin/`, executable. `scripts/install.sh`
 links everything there into `~/.local/bin`, so the command and the skill that
 documents it stay one unit.
 
-Run `deno task check` after changing a skill. Run any changed helper scripts
-too.
+Run `deno task check` after changing a skill. It runs the tests in `tests/` too.
+Run any changed helper scripts as well.
+
+`agentbox` and `desk` import `skills/agentctl/scripts/session.py`, so a change
+there affects all three commands.
 
 Do not commit secrets, generated caches, or local Codex configuration.

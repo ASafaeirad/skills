@@ -149,9 +149,7 @@ def sessions():
         if not item:
             continue
         if now - item["updated"] > 1800 and (
-            item["state"] in lifecycle.TERMINAL
-            or not item["scope"]
-            or not Path(item["scope"]).is_dir()
+            item["state"] in lifecycle.TERMINAL or not s.running(item)
         ):
             expired[path.parent.name] = item["updated"]
             continue
@@ -161,7 +159,6 @@ def sessions():
         if not s.alive(box):
             box = {}
         activity = s.read(folder / "activity.json")
-        scope = activity.get("scope")
         if expired.get(activity.get("providerSession"), 0) > activity.get(
             "updated", 0
         ) and folder.name in (
@@ -170,7 +167,7 @@ def sessions():
         ):
             activity = {}
         if now - activity.get("updated", 0) > 1800 and (
-            activity.get("state") == "Finished" or not scope or not Path(scope).is_dir()
+            activity.get("state") == "Finished" or not s.running(activity)
         ):
             activity = {}
         requests = []
