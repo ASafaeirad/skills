@@ -1,64 +1,34 @@
 ---
 name: agentbox
-description: Use when driving a GUI app on this machine — clicking, typing, or screenshotting a real desktop app to test or demonstrate it — so the input lands in a nested session instead of the user's live desktop.
+description: Drive, test, or screenshot GUI apps on this Hyprland machine in a disposable desktop per agent. Use for native apps or a browser the user wants to watch.
 ---
 
-# Driving GUI apps with agentbox
+# Drive a private desktop
 
-`agentbox` (this skill's `bin/agentbox`, on `PATH` once `scripts/install.sh` has
-run) starts a throwaway nested Hyprland session and injects input into it
-through the compositor's own protocols (`wtype`, `wlrctl`, `hyprctl`), scoped to
-that session's `WAYLAND_DISPLAY`. The user keeps their keyboard, mouse and
-screen while the box is driven. Every input subcommand refuses to run when no
-box is up, so it can never leak onto the real desktop.
+Use `agentbox status`, then `agentbox start -s 1280x800` if needed. Sessions
+default to AGENTBOX_NAME, T3CODE_THREAD_ID, CLAUDE_CODE_SESSION_ID,
+CODEX_THREAD_ID, then default. For concurrent work without unique IDs, use
+`agentbox -n NAME COMMAND` consistently. `agentbox list` shows existing boxes.
 
-It needs a Hyprland host session with `wtype`, `wlrctl` and `grim` installed,
-plus the window rule named under **Facts that bite**.
+1. Launch with `agentbox run COMMAND ...` or `agentbox browser URL` (disposable
+   Chromium profile). Avoid apps that forward to an existing host instance.
+2. Wait for the app in `agentbox windows`. Read `agentbox geometry` for actual
+   dimensions. Inspect `agentbox shot` using the printed PNG path.
+3. Use `agentbox at X Y`, `agentbox type TEXT`, `agentbox key ctrl+s` or
+   `agentbox scroll DY`. Focus follows the pointer. Drag is unavailable.
+4. Verify with a new shot, app output or `agentbox logs`. Stop your own box with
+   `agentbox stop` after the test unless the user is reviewing it.
 
-`agentbox -h` is the command list. What follows is how to use it well.
+## Human handoff
 
-## The loop
+Boxes start hidden. The user can watch from Super+A, take over for login, then
+release. During takeover wait for release before interacting. Do not release on
+the user's behalf. Automatic cleanup runs about 30 minutes after the owning
+agent exits, or after inactivity if ownership is unknown. Manual control
+suspends cleanup.
 
-1. **Start**: `agentbox start [-s WxH] [cmd...]`, then `agentbox run <cmd...>`
-   for more apps.
-2. **Wait for the window**: poll `agentbox windows` until the app's class shows
-   up. GUI apps take seconds, and acting before the window exists clicks on
-   nothing.
-3. **Read the geometry**: `agentbox windows` gives each window's `at:` and
-   `size:`; `agentbox geometry` gives the output size. Derive every coordinate
-   from these.
-4. **Look**: `agentbox shot <file.png>`, then read the PNG. Screenshot pixels
-   are box coordinates 1:1, so locate the target in the image and click those
-   numbers.
-5. **Act**: `agentbox at <x> <y>` (move + click), `agentbox type <text>`,
-   `agentbox key <key>`.
-6. **Verify**: another `shot`, plus whatever the app changed on disk or in a
-   process.
-7. **Stop**: `agentbox stop`. A forgotten box leaves a compositor and its apps
-   running.
-
-## Facts that bite
-
-- **Focus follows the cursor** inside the box, so a `move` or `at` changes which
-  window receives the next `type`. Point at the window you mean to type into.
-- **`key` takes xkb keysym names**: `Return`, `Tab`, `Escape`, `BackSpace`, and
-  `mod+key` forms like `ctrl+c` or `ctrl+shift+t`. `type` is for literal text.
-- **Clicks cannot hold.** `wlrctl` pairs press and release in one event, so
-  drag-and-drop is unavailable; report that rather than approximating it with
-  moves.
-- **`-s` is a request.** The box renders into a host window whose size sets the
-  resolution; `agentbox geometry` after start is the truth.
-- **XWayland works**: the box runs its own X server, and `agentbox env` exports
-  its `DISPLAY`, so `xdotool` and other X tools act on the box. Without that env
-  they act on the real desktop.
-- **Any Wayland tool can join the box** with `eval "$(agentbox env)"` — `grim`,
-  `wl-copy`, `wtype`, `wlrctl`.
-- **A hidden box still renders**, via the `class:aquamarine` rule in
-  `~/.config/hypr/windowrules.lua`. If `shot` reports no frame, that rule went
-  missing.
-
-## Scope
-
-Keep GUI work in the box. Driving the real session takes the user's cursor and
-keyboard away mid-task, so ask first and say what will be unusable while it
-runs.
+Input and screens are separated. Files, credentials, the session bus and host
+permissions still belong to the same user. Keep private data out of screenshots.
+For another Wayland tool use
+`exports=$(agentbox env) && (eval "$exports" && COMMAND)`. Never fall back to
+driving the real desktop without explicit permission.

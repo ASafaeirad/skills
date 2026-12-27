@@ -1,0 +1,4 @@
+interface:
+  display_name: "Agent environment"
+  short_description: "Check Linux desktop capabilities and agent sessions"
+  default_prompt: "Use $agentctl to check Linux desktop capabilities and agent sessions."

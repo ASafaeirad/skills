@@ -1,0 +1,302 @@
+#!/usr/bin/env -S python3 -IB
+"""Desktop discovery and session summaries. No transcript or command-line scraping."""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import lifecycle
+import session as s
+
+
+def optional(*args):
+    try:
+        return s.query(*args)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def capabilities():
+    names = "agentbox desk agentctl qs hyprctl Hyprland grim wtype wlrctl chromium git gtw dotfiles rtk pacman paru node pnpm python3 deno systemd-run notify-send"
+    tools = {name: shutil.which(name) for name in names.split()}
+    ipc = optional("qs", "-c", "skill", "ipc", "show")
+    return {
+        "tools": tools,
+        "ipc": [
+            line.split()[1] for line in ipc.splitlines() if line.startswith("target ")
+        ],
+        "skills": [
+            name
+            for name in ("agentbox", "agentctl", "desk")
+            if (s.HOME / ".agents/skills" / name / "SKILL.md").is_file()
+        ],
+    }
+
+
+def context():
+    data = capabilities()
+    memory = Path("/proc/meminfo").read_text().split("MemAvailable:")[1].split()[0]
+    limits = []
+    scope = s.group()
+    for path in [scope, *scope.parents]:
+        if path == s.CGROUP:
+            break
+        limit = path / "memory.max"
+        if limit.exists() and (value := limit.read_text().strip()).isdigit():
+            limits.append(
+                {
+                    "group": path.name,
+                    "maxBytes": int(value),
+                    "usedBytes": int((path / "memory.current").read_text()),
+                }
+            )
+    return dict(
+        **data,
+        session=s.identity(),
+        **s.owner(),
+        worktree=optional("git", "rev-parse", "--show-toplevel"),
+        branch=optional("git", "branch", "--show-current"),
+        xdg={
+            key: os.getenv("XDG_" + key + "_HOME", str(s.HOME / default))
+            for key, default in {
+                "CONFIG": ".config",
+                "STATE": ".local/state",
+                "CACHE": ".cache",
+                "DATA": ".local/share",
+            }.items()
+        },
+        runtime=str(s.runtime),
+        cpuCount=len(os.sched_getaffinity(0)),
+        availableBytes=int(memory) * 1024,
+        memoryLimits=limits,
+        pressure={
+            k: (Path("/proc/pressure") / k).read_text().splitlines()[0]
+            for k in ("cpu", "memory")
+        },
+        conventions=[
+            "Use agentbox for GUI input and screenshots.",
+            "Use dotfiles for tracked HOME files. Ask before adding files.",
+            "Quickshell lives in ~/.config/quickshell/skill. Read its AGENTS.md first. Preserve the running shell.",
+            "Use desk for non-secret desktop questions. Super+A opens Agent Center.",
+        ],
+    )
+
+
+def doctor():
+    data = capabilities()
+    failures = [
+        name
+        for name in [
+            "agentbox",
+            "desk",
+            "agentctl",
+            "qs",
+            "hyprctl",
+            "Hyprland",
+            "grim",
+            "wtype",
+            "wlrctl",
+            "systemd-run",
+        ]
+        if not data["tools"][name]
+    ]
+    if not optional("hyprctl", "-j", "monitors"):
+        failures.append("Hyprland IPC")
+    if "agents" not in data["ipc"]:
+        failures.append("Agent Center IPC")
+    manager = optional("systemctl", "--user", "show-environment")
+    env = dict(line.split("=", 1) for line in manager.splitlines() if "=" in line)
+    drift = [
+        key
+        for key in (
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            "XDG_STATE_HOME",
+            "XDG_CACHE_HOME",
+            "CODEX_HOME",
+            "CLAUDE_CONFIG_DIR",
+        )
+        if os.getenv(key) != env.get(key)
+    ]
+    drift.extend(
+        name
+        for name, tool in data["tools"].items()
+        if tool and shutil.which(name, path=env.get("PATH", "")) != tool
+    )
+    return {
+        "ok": not failures,
+        "missing": failures,
+        "systemdDifferences": drift,
+        "session": s.identity(),
+    }
+
+
+def sessions():
+    now = time.time()
+    rows, known = [], set()
+    # T3 shell commands and provider hook processes use different IDs for
+    # the same conversation. Join on the native ID and retain the CLI name.
+    live, expired = {}, {}
+    for path in s.ROOT.glob("*/lifecycle.json"):
+        item = s.read(path)
+        if not item:
+            continue
+        if now - item["updated"] > 1800 and (
+            item["state"] in lifecycle.TERMINAL
+            or not item["scope"]
+            or not Path(item["scope"]).is_dir()
+        ):
+            expired[path.parent.name] = item["updated"]
+            continue
+        live[path.parent.name] = item
+    for folder in sorted(s.ROOT.glob("*/")):
+        box = s.read(folder / "box.json")
+        if not s.alive(box):
+            box = {}
+        activity = s.read(folder / "activity.json")
+        scope = activity.get("scope")
+        if expired.get(activity.get("providerSession"), 0) > activity.get(
+            "updated", 0
+        ) and folder.name in (
+            activity.get("t3Thread"),
+            activity.get("providerSession"),
+        ):
+            activity = {}
+        if now - activity.get("updated", 0) > 1800 and (
+            activity.get("state") == "Finished" or not scope or not Path(scope).is_dir()
+        ):
+            activity = {}
+        requests = []
+        for path in sorted(folder.glob("request-*.json")):
+            item = s.read(path)
+            if (
+                item.get("expires", 0) > now
+                and not (folder / ("answer-" + item["id"])).exists()
+            ):
+                requests.append(item)
+        if not (box or activity or requests):
+            continue
+        row = dict(box or activity or requests[0]["owner"])
+        row.update(activity)
+        native = row.get("providerSession")
+        key = (
+            native
+            if native in live
+            and (folder.name == native or row.get("t3Thread") == folder.name)
+            else folder.name
+        )
+        lifecycle.merge(row, live.pop(key, None), activity)
+        row.update(
+            name=folder.name,
+            box=bool(box),
+            takeover=box.get("takeover", False),
+            requests=requests,
+        )
+        row["state"] = (
+            "Waiting"
+            if requests
+            else "Manual control"
+            if row["takeover"]
+            else row.get("state", "Running")
+        )
+        known.add(row["scope"])
+        rows.append(row)
+    for name, row in live.items():
+        row.update(name=name, box=False, requests=[])
+        known.add(row["scope"])
+        rows.append(row)
+    # Unregistered T3 scopes are visible even before they use a skill.
+    base = (
+        s.CGROUP
+        / f"user.slice/user-{os.getuid()}.slice/user@{os.getuid()}.service/app.slice/app-t3code.slice/app-t3code-agents.slice"
+    )
+    for scope in sorted(base.glob("*/*.scope")):
+        if str(scope) not in known:
+            name = scope.stem.removeprefix("t3code-")
+            if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", name):
+                continue
+            rows.append(
+                {
+                    "name": name,
+                    "scope": str(scope),
+                    "provider": name.split("-")[0].title(),
+                    "project": "T3 Code",
+                    "box": False,
+                    "requests": [],
+                    "state": "Running",
+                    "cwd": "",
+                }
+            )
+    for row in rows:
+        path = Path(row["scope"])
+        if s.CGROUP in path.parents:
+            try:
+                row["memory"] = int((path / "memory.current").read_text())
+                row["cpuUsec"] = int((path / "cpu.stat").read_text().split()[1])
+            except OSError:
+                pass
+    return sorted(rows, key=lambda row: not row["requests"])
+
+
+def run():
+    if sys.argv[1:2] == ["hook"] and sys.argv[2:] in (["codex"], ["claude"]):
+        lifecycle.receive(sys.argv[2])
+        return
+    if sys.argv[1:2] == ["hooks"]:
+        parser = argparse.ArgumentParser(
+            prog="agentctl hooks", formatter_class=s.HelpFormatter
+        )
+        parser.add_argument("action", choices=["status", "install", "remove"])
+        parser.add_argument("provider", nargs="?", choices=list(lifecycle.EVENTS))
+        args = parser.parse_args(sys.argv[2:])
+        providers = [args.provider] if args.provider else lifecycle.EVENTS
+        print(
+            json.dumps(
+                {p: lifecycle.configure(args.action, p) for p in providers}, indent=2
+            )
+        )
+        return
+    parser = argparse.ArgumentParser(
+        formatter_class=s.HelpFormatter,
+        prog="agentctl",
+        usage="%(prog)s {context,capabilities,doctor,list,center} [--json] | %(prog)s hooks {status,install,remove} [codex|claude]",
+    )
+    parser.add_argument(
+        "command", choices=["context", "capabilities", "doctor", "list", "center"]
+    )
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+    if args.command == "center":
+        s.query("qs", "-c", "skill", "ipc", "call", "agents", "toggle")
+        return
+    result = {
+        "context": context,
+        "capabilities": capabilities,
+        "doctor": doctor,
+        "list": sessions,
+    }[args.command]()
+    if args.command == "list" and not args.json:
+        for row in result:
+            print(
+                row["name"],
+                row["provider"],
+                row["project"],
+                row["state"],
+                row.get("message", ""),
+                sep="\t",
+            )
+    else:
+        print(json.dumps(result, indent=None if args.json else 2))
+    if args.command == "doctor" and not result["ok"]:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    s.main(run)

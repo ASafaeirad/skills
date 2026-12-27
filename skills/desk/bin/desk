@@ -1,0 +1,139 @@
+#!/usr/bin/env -S python3 -IB
+"""Noninterrupting desktop updates and queued questions for Agent Center."""
+
+import argparse
+import secrets
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "agentctl/scripts"))
+import session as s
+
+
+def respond(name, request, choice):
+    folder = s.directory(name)
+    with s.locked(folder):
+        item = s.read(folder / f"request-{s.checked(request)}.json")
+        if item.get("expires", 0) <= time.time():
+            raise ValueError("request expired")
+        if not -1 <= choice < len(item["options"]):
+            raise ValueError("unknown choice")
+        with (folder / f"answer-{request}").open("x") as answer:
+            answer.write(str(choice))
+
+
+def ask(folder, question, options, timeout, body=""):
+    if (
+        not 1 <= timeout <= 86400
+        or not 1 <= len(options) <= 8
+        or any(not o or len(o) > 80 for o in options)
+    ):
+        raise ValueError("choose 1–8 short options and a timeout of 1–86400 seconds")
+    uid = secrets.token_hex(12)
+    path, answer = folder / f"request-{uid}.json", folder / f"answer-{uid}"
+    try:
+        s.write(
+            path,
+            {
+                "id": uid,
+                "owner": s.owner(),
+                "question": question,
+                "options": options,
+                "body": body,
+                "expires": time.time() + timeout,
+            },
+        )
+        s.refresh()
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if answer.exists():
+                with s.locked(folder):
+                    index = int(answer.read_text())
+                if index == -1:
+                    sys.exit(1)
+                print(options[index])
+                return
+            time.sleep(0.25)
+        sys.exit(124)
+    finally:
+        with s.locked(folder):
+            path.unlink(missing_ok=True)
+            answer.unlink(missing_ok=True)
+        s.refresh()
+
+
+def run():
+    parser = argparse.ArgumentParser(
+        formatter_class=s.HelpFormatter, prog="desk", description=__doc__
+    )
+    parser.add_argument("-n", "--name", help="session override")
+    commands = parser.add_subparsers(dest="cmd", required=True)
+    for name in ("notify", "attention", "done", "progress"):
+        cmd = commands.add_parser(name)
+        if name == "progress":
+            cmd.add_argument("percent", type=int)
+        cmd.add_argument("message")
+    for name in ("ask", "review"):
+        cmd = commands.add_parser(name)
+        cmd.add_argument("--timeout", type=int, default=600)
+        if name == "ask":
+            cmd.add_argument("question")
+            cmd.add_argument("options", nargs="+")
+        else:
+            cmd.add_argument("file", type=Path)
+    cmd = commands.add_parser(
+        "respond", help="answer by request ID and zero-based option, -1 cancels"
+    )
+    cmd.add_argument("request")
+    cmd.add_argument("choice", type=int)
+    commands.add_parser("clear")
+    args = parser.parse_args()
+    folder = s.directory(args.name or s.identity())
+    if args.cmd == "respond":
+        respond(folder.name, args.request, args.choice)
+    elif args.cmd == "ask":
+        ask(folder, args.question, args.options, args.timeout)
+    elif args.cmd == "review":
+        if not args.file.is_file() or args.file.stat().st_size > 32768:
+            raise ValueError("review requires a text file up to 32 KiB")
+        ask(
+            folder,
+            args.file.name,
+            ["Reviewed", "Needs changes"],
+            args.timeout,
+            args.file.read_text(),
+        )
+    elif args.cmd == "clear":
+        (folder / "activity.json").unlink(missing_ok=True)
+    elif args.cmd == "notify":
+        subprocess.run(
+            [
+                "notify-send",
+                "--app-name=Agent Center",
+                "--",
+                s.owner()["project"],
+                args.message,
+            ],
+            check=True,
+        )
+    else:
+        percent = getattr(args, "percent", None)
+        if percent is not None and not 0 <= percent <= 100:
+            raise ValueError("progress must be 0–100")
+        state = {"progress": "Working", "attention": "Attention", "done": "Finished"}[
+            args.cmd
+        ]
+        s.write(
+            folder / "activity.json",
+            dict(s.owner(), state=state, progress=percent, message=args.message),
+        )
+    s.refresh()
+
+
+if __name__ == "__main__":
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, lambda signum, _: sys.exit(128 + signum))
+    s.main(run)

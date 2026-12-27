@@ -1,0 +1,4 @@
+interface:
+  display_name: "Desktop communication"
+  short_description: "Send progress and queued questions to Agent Center"
+  default_prompt: "Use $desk to send progress and queued questions to Agent Center."
