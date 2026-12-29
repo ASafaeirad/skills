@@ -1,0 +1,4 @@
+interface:
+  display_name: "Debloat"
+  short_description: "Simplify code and tests after a redesign or experiment"
+  default_prompt: "Use $debloat to identify what the current requirements still need, update the tests first, then remove obsolete code and simplify the design."
